@@ -1,4 +1,3 @@
-
 package com.assessment.courseregistration.controller;
 
 import com.assessment.courseregistration.dto.DropResponse;
