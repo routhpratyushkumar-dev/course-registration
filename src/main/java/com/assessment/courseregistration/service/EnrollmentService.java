@@ -5,6 +5,7 @@ import java.util.Map;
 
 import org.springframework.stereotype.Service;
 
+import com.assessment.courseregistration.dto.DropResponse;
 import com.assessment.courseregistration.dto.EnrollmentResponse;
 import com.assessment.courseregistration.model.CourseOffering;
 import com.assessment.courseregistration.model.Enrollment;
@@ -126,6 +127,122 @@ public class EnrollmentService {
                 offeringId,
                 learnerId
         );
+    }
+
+    public synchronized DropResponse drop(
+        String offeringId,
+        String learnerId) {
+
+        // 1. Validate course offering
+        CourseOffering offering = repository
+                .findOffering(offeringId)
+                .orElse(null);
+
+        if (offering == null) {
+            return new DropResponse(
+                    "REJECTED",
+                    "Course offering not found",
+                    learnerId,
+                    null,
+                    offeringId
+            );
+        }
+
+        // 2. Validate learner
+        Learner learner = repository
+                .findLearner(learnerId)
+                .orElse(null);
+
+        if (learner == null) {
+            return new DropResponse(
+                    "REJECTED",
+                    "Learner not found",
+                    learnerId,
+                    null,
+                    offeringId
+            );
+        }
+
+        // 3. Check whether learner is enrolled
+        if (!repository.isEnrolled(offeringId, learnerId)) {
+            return new DropResponse(
+                    "NOT_ENROLLED",
+                    "Learner is not currently enrolled",
+                    learnerId,
+                    null,
+                    offeringId
+            );
+        }
+
+        // 4. Remove enrollment
+        repository.removeEnrollment(offeringId, learnerId);
+
+        // 5. Promote the next eligible learner
+        String promotedLearnerId = promoteNextEligibleLearner(offering);
+
+        String message = promotedLearnerId == null
+                ? "Enrollment dropped. No eligible learner available for promotion"
+                : "Enrollment dropped. Learner " + promotedLearnerId
+                        + " successfully promoted";
+
+        return new DropResponse(
+                "DROPPED",
+                message,
+                learnerId,
+                promotedLearnerId,
+                offeringId
+        );
+    }
+
+    private String promoteNextEligibleLearner(
+        CourseOffering offering) {
+
+        String offeringId = offering.offeringId();
+
+        // Process waitlist in insertion order
+        Map<String, WaitlistEntry> waitlist =
+                repository.getWaitlist(offeringId);
+
+        for (WaitlistEntry entry : waitlist.values()) {
+
+            String learnerId = entry.learnerId();
+
+            // Retrieve learner
+            Learner learner = repository
+                    .findLearner(learnerId)
+                    .orElse(null);
+
+            // Remove invalid or ineligible waitlist entries
+            if (learner == null ||
+                    !prerequisiteValidator.isEligible(learner, offering)) {
+
+                repository.removeFromWaitlist(
+                        offeringId,
+                        learnerId
+                );
+
+                continue;
+            }
+
+            // Promote the first eligible learner
+            Enrollment enrollment = new Enrollment(
+                    offeringId,
+                    learnerId,
+                    Instant.now()
+            );
+
+            repository.addEnrollment(enrollment);
+
+            repository.removeFromWaitlist(
+                    offeringId,
+                    learnerId
+            );
+
+            return learnerId;
+        }
+
+        // No eligible learner found
+        return null;
     }
 
     private EnrollmentResponse response(
